@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Janus AI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        Segoe UI, sans-serif;
+      background:
+        radial-gradient(circle at top, #003F66 0, #001629 45%, #000814 100%);
+      color: #e5e7eb;
+      min-height: 100vh;
+    }
+    .app-shell {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 1rem;
+      height: 100vh;
+      box-sizing: border-box;
+    }
+
+    .pane-border {
+      border: 1px solid rgba(148, 163, 184, 0.35); /* ash */
+    }
+
+    .sidebar {
+      background: linear-gradient(180deg, #010814, #00040c);
+    }
+
+    /* Collapsible layout */
+    #layout.sidebar-collapsed aside {
+      display: none;
+    }
+    #layout.sidebar-collapsed main {
+      width: 100%;
+    }
+
+    .logo-mark {
+      background: radial-gradient(circle at 20% 0%, #021526 0, #000814 60%);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Chat bubbles */
+    .message {
+      max-width: 62rem;
+    }
+    .msg-user {
+      background: linear-gradient(135deg, #e5e7eb, #cbd5e1);
+      color: #020617;
+      border-radius: 1.5rem;
+      border: 1px solid #cbd5e1;
+    }
+    .msg-assistant {
+      background: radial-gradient(circle at top left, #003F66, #001629);
+      color: #e5e7eb;
+      border-radius: 1.5rem;
+      border: 1px solid rgba(15, 23, 42, 0.9);
+    }
+
+    /* Badges */
+    .badge { font-size: .72rem; padding: .2rem .45rem; border-radius: 9999px; }
+    .badge-yellow { background: #e5e7eb; color: #020617; border: 1px solid #9ca3af; }
+    .badge-green  { background: #dcfce7; color: #14532d; border: 1px solid #10b98133; }
+    .badge-red    { background: #fee2e2; color: #991b1b; border: 1px solid #ef444433; }
+
+    .chat-row { position: relative; }
+    .chat-row .trash { opacity: 0; transition: opacity .15s ease; }
+    .chat-row:hover .trash { opacity: 1; }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.7);
+    }
+
+    /* Mode + scope pills */
+    .mode-pill,
+    .seg button {
+      font-size: 0.78rem;
+      padding: 0.35rem 0.9rem;
+      border-radius: 9999px;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      color: #cbd5f5;
+      background: transparent;
+      transition:
+        background 0.15s ease,
+        color 0.15s ease,
+        border-color 0.15s ease,
+        transform 0.12s ease,
+        box-shadow 0.15s ease;
+    }
+    .mode-pill.active,
+    .seg button.active {
+      background: linear-gradient(135deg, #003F66, #002A45);
+      border-color: #e5e7eb;
+      color: #f9fafb;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+      transform: translateY(-1px);
+    }
+
+    /* Typographic tweaks inside AI answers */
+    .answer h2 { font-size: 1.2rem; font-weight: 700; margin-bottom: .35rem; }
+    .answer h3 { font-size: 1.05rem; font-weight: 600; margin: .5rem 0 .25rem; }
+    .answer h4 { font-size: .98rem; font-weight: 600; margin: .45rem 0 .25rem; }
+    .answer p  { margin: .25rem 0; line-height: 1.6; }
+    .answer ul { list-style: disc; padding-left: 1.25rem; margin: .25rem 0; }
+    .answer a  {
+      color: #e5e7eb;
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+      word-break: break-all;
+    }
+
+    /* Chat animation */
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .msg-animate {
+      animation: fadeInUp 0.28s ease-out;
+    }
+
+    /* Empty state */
+    .empty-pulse {
+      animation: emptyPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes emptyPulse {
+      0%, 100% { transform: translateY(0); box-shadow: 0 0 0 0 rgba(148, 163, 184, 0.35); }
+      50% { transform: translateY(-3px); box-shadow: 0 0 0 12px rgba(148, 163, 184, 0); }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app-shell">
+    <div id="layout"
+         class="h-full flex flex-col md:flex-row rounded-3xl pane-border bg-[#010713]/95 backdrop-blur-xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.65)]">
+      <!-- Sidebar -->
+      <aside class="sidebar w-full md:w-80 border-b md:border-b-0 md:border-r border-slate-700/60 flex flex-col">
+        <!-- Logo & brand -->
+        <div class="px-5 pt-4 pb-3 border-b border-slate-700/60 flex items-center gap-3">
+          <div class="logo-mark w-10 h-10 rounded-2xl flex items-center justify-center">
+            <!-- Janus inline SVG -->
+            <svg viewBox="0 0 64 64" aria-hidden="true" class="w-7 h-7">
+              <defs>
+                <linearGradient id="janusGradient" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#003F66"/>
+                  <stop offset="100%" stop-color="#002A45"/>
+                </linearGradient>
+              </defs>
+              <path fill="url(#janusGradient)"
+                    d="M30 4h4v30l11-11h7L34 43v17h-4V43L12 23h7l11 11z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-sm md:text-base font-semibold text-slate-50">Janus AI</h1>
+            <p class="text-[0.7rem] text-slate-400">Study &amp; research copilot</p>
+          </div>
+        </div>
+
+        <!-- Mode + actions -->
+        <div class="px-4 pt-4 pb-3 border-b border-slate-700/60 space-y-4">
+          <input type="hidden" id="mode" value="study"/>
+
+          <!-- Mode switch -->
+          <div>
+            <p class="text-[0.75rem] uppercase tracking-wide text-slate-400 mb-2">Mode</p>
+            <div id="mode-toggle" class="inline-flex bg-slate-950/80 rounded-full p-1 gap-1 pane-border border-slate-800">
+              <button type="button" class="mode-pill active" data-mode="study">Study</button>
+              <button type="button" class="mode-pill" data-mode="research">Research</button>
+            </div>
+            <p class="mt-2 text-[0.7rem] text-slate-400 leading-relaxed">
+              <span class="font-semibold text-slate-200">Study</span> focuses on your notes.
+              <span class="font-semibold text-slate-200">Research</span> blends notes with web sources.
+            </p>
+          </div>
+
+          <!-- New chat + delete -->
+          <div class="flex gap-2">
+            <button id="new-chat"
+                    class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs md:text-sm font-semibold py-2 rounded-xl shadow-md shadow-black/30 transition">
+              + New chat
+            </button>
+            <button id="delete-current"
+                    class="px-3 bg-transparent hover:bg-slate-900/80 text-slate-300 border border-slate-600 rounded-xl text-sm"
+                    title="Delete current chat">
+              🗑️
+            </button>
+          </div>
+
+          <!-- Upload -->
+          <div class="space-y-2">
+            <button id="upload-btn" type="button"
+                    class="w-full border border-dashed border-slate-600/80 bg-slate-950/60 hover:bg-slate-900/90 text-[0.78rem] text-slate-200 py-2 rounded-xl flex items-center justify-center gap-2 transition">
+              <span class="text-lg">⬆️</span>
+              <span>Upload PDFs / Images / TXT</span>
+            </button>
+            <p class="text-[0.7rem] text-slate-400">
+              Drag &amp; drop supported. Files are processed and indexed for questioning.
+            </p>
+            <input id="file-input" type="file"
+                   accept=".pdf,.txt,.png,.jpg,.jpeg"
+                   class="hidden" multiple
+                   title="Select files to upload"
+                   placeholder="Choose PDF, image, or text files" />
+            <div id="upload-list" class="text-[0.7rem] text-slate-300 space-y-1"></div>
+          </div>
+        </div>
+
+        <!-- Files + scope + quota -->
+        <div class="px-4 pt-3 pb-4 border-b border-slate-700/60 space-y-4">
+          <!-- My Files -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <h3 class="text-xs font-semibold text-slate-200 tracking-wide uppercase">My Documents</h3>
+              <button id="refresh-uploads"
+                      class="text-[0.7rem] px-2 py-1 border border-slate-600 rounded-lg hover:bg-slate-900/70 text-slate-300">
+                Refresh
+              </button>
+            </div>
+            <div id="uploads-panel"
+                 class="mt-1 space-y-1.5 text-[0.75rem] text-slate-300 max-h-32 overflow-y-auto pr-1"></div>
+          </div>
+
+          <!-- Active document & scope -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-semibold text-slate-200 tracking-wide uppercase">Active document</h3>
+              <div class="flex items-center gap-2">
+                <span id="active-badge" class="badge badge-yellow">Loading…</span>
+                <button id="choose-active"
+                        class="text-[0.7rem] px-2 py-1 border border-slate-600 rounded-lg hover:bg-slate-900/70 text-slate-300">
+                  Choose
+                </button>
+              </div>
+            </div>
+            <div id="active-doc" class="mt-1 text-[0.72rem] text-slate-400 break-all"></div>
+
+            <div class="mt-3">
+              <label class="text-[0.72rem] font-semibold text-slate-200 uppercase tracking-wide">Scope</label>
+              <div id="scope-seg"
+                   class="mt-1 seg inline-flex rounded-full bg-slate-950/80 pane-border border-slate-800 gap-1 p-1">
+                <button data-scope="active">Active doc</button>
+                <button data-scope="all">All my docs</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quota -->
+          <div class="pt-2 border-t border-slate-700/60">
+            <div class="text-[0.7rem] text-slate-300 flex items-center justify-between">
+              <span>Daily quota</span>
+              <span id="quota-remaining" class="font-mono text-slate-100">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chat history -->
+        <div class="p-3">
+          <div class="text-[0.7rem] uppercase tracking-[0.18em] text-slate-500 mb-1.5">
+            Recent chats
+          </div>
+          <nav id="chat-list"
+               class="flex-1 overflow-y-auto max-h-40 md:max-h-[calc(100vh-430px)] pr-1 space-y-1 text-[0.78rem] text-slate-200">
+          </nav>
+        </div>
+      </aside>
+
+      <!-- Main panel -->
+      <main class="flex-1 flex flex-col bg-[#020617]/70">
+        <!-- Header strip -->
+        <header class="border-b border-slate-800/80 px-4 md:px-5 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <button id="toggle-sidebar"
+                    class="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-700/80 bg-slate-950/70 hover:bg-slate-900 text-slate-200">
+              ☰
+            </button>
+            <div>
+              <h2 class="text-sm md:text-base font-semibold text-slate-50">Chat workspace</h2>
+              <p class="text-[0.7rem] text-slate-400">
+                Ask questions about your notes or explore deeper research in one place.
+              </p>
+            </div>
+          </div>
+          <div class="hidden md:flex items-center gap-2 text-[0.7rem] text-slate-400">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span>Model online</span>
+          </div>
+        </header>
+
+        <!-- Chat window -->
+        <section id="chat-window"
+                 class="flex-1 overflow-y-auto px-4 md:px-8 py-5 bg-gradient-to-b from-[#020617] via-[#020617] to-[#000814]">
+          <div id="chat-stream" class="max-w-3xl mx-auto space-y-4"></div>
+        </section>
+
+        <!-- Composer -->
+        <footer class="border-t border-slate-800/80 bg-[#020617]/95">
+          <div class="max-w-3xl mx-auto px-4 md:px-6 py-3">
+            <div id="attach-preview" class="flex flex-wrap gap-2 mb-2"></div>
+            <div class="flex items-end gap-2">
+              <button id="attach-image"
+                      title="Attach images"
+                      class="px-3 h-11 border border-slate-700/80 rounded-xl bg-slate-950/80 hover:bg-slate-900 text-slate-200 text-lg">
+                📎
+              </button>
+              <input id="attach-input" type="file"
+                     class="hidden" accept="image/*" multiple
+                     title="Attach images"
+                     placeholder="Select images to attach" />
+              <input id="user-input" type="text"
+                     placeholder="Ask anything… e.g., “Summarise this PDF in exam-ready bullet points.”"
+                     class="flex-1 h-11 px-4 rounded-2xl bg-slate-950/80 border border-slate-700/80 text-sm text-slate-100
+                            placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300/60 focus:border-slate-200"/>
+              <button id="send-btn"
+                      class="h-11 px-6 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm shadow-md shadow-black/30 transition">
+                Send
+              </button>
+            </div>
+            <p class="mt-1 text-[0.68rem] text-slate-500">
+              Press <span class="font-semibold text-slate-300">Enter</span> to send.
+            </p>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Active Doc Modal -->
+  <div id="active-modal"
+       class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50">
+    <div class="bg-[#020617] border border-slate-700 rounded-2xl shadow-2xl w-full max-w-xl p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-semibold text-slate-50">Choose active document</h3>
+        <button id="active-close"
+                class="px-2 py-1 border border-slate-600 rounded-lg text-slate-300 hover:bg-slate-900/80">
+          ✕
+        </button>
+      </div>
+      <div id="active-list"
+           class="max-h-80 overflow-y-auto space-y-2 text-sm text-slate-200"></div>
+      <div class="text-right mt-3">
+        <button id="active-refresh"
+                class="px-3 py-2 border border-slate-600 rounded-lg text-slate-300 hover:bg-slate-900/80">
+          Refresh
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Script placeholder -->
+  <script>
+/******************************
+ *  JANUS AI – CORE STATE + QUOTA
+ ******************************/
+
+// --- DOM references ---
+const chatListEl    = document.getElementById("chat-list");
+const newChatBtn    = document.getElementById("new-chat");
+const delCurrentBtn = document.getElementById("delete-current");
+const modeSel       = document.getElementById("mode");
+const userInput     = document.getElementById("user-input");
+const sendBtn       = document.getElementById("send-btn");
+const chatStream    = document.getElementById("chat-stream");
+
+const uploadBtn     = document.getElementById("upload-btn");
+const fileInput     = document.getElementById("file-input");
+const uploadList    = document.getElementById("upload-list");
+const refreshBtn    = document.getElementById("refresh-uploads");
+const uploadsPanel  = document.getElementById("uploads-panel");
+
+const attachBtn     = document.getElementById("attach-image");
+const attachInput   = document.getElementById("attach-input");
+const attachPreview = document.getElementById("attach-preview");
+
+const activeBadge   = document.getElementById("active-badge");
+const activeDocEl   = document.getElementById("active-doc");
+const chooseActive  = document.getElementById("choose-active");
+const scopeSeg      = document.getElementById("scope-seg");
+const quotaSpan     = document.getElementById("quota-remaining");
+const modeToggle    = document.getElementById("mode-toggle");
+
+const layout        = document.getElementById("layout");
+const sidebarToggle = document.getElementById("toggle-sidebar");
+
+const modal         = document.getElementById("active-modal");
+const activeList    = document.getElementById("active-list");
+const activeClose   = document.getElementById("active-close");
+const activeRefresh = document.getElementById("active-refresh");
+
+
+// ---------------------------------------
+// QUOTA SYSTEM: 20 requests per day
+// ---------------------------------------
+const DAILY_QUOTA = 20;
+let quotaState = null;
+
+function todayKey() {
+  return new Date().toISOString().slice(0,10);  // YYYY-MM-DD
+}
+
+function loadQuota() {
+  const saved = JSON.parse(localStorage.getItem("janus_quota") || "null");
+  const today = todayKey();
+
+  if (!saved || saved.date !== today) {
+    quotaState = { date: today, used: 0 };
+  } else {
+    quotaState = saved;
+  }
+}
+
+function saveQuota() {
+  localStorage.setItem("janus_quota", JSON.stringify(quotaState));
+}
+
+function remainingQuota() {
+  return Math.max(DAILY_QUOTA - quotaState.used, 0);
+}
+
+function spendQuota() {
+  quotaState.used++;
+  saveQuota();
+  updateQuotaUI();
+}
+
+function updateQuotaUI() {
+  quotaSpan.textContent = `${remainingQuota()} / ${DAILY_QUOTA} left today`;
+}
+
+// ---------------------------------------
+// LOCAL CHAT STORAGE
+// ---------------------------------------
+function loadChats() {
+  return JSON.parse(localStorage.getItem("janus_chats") || "[]");
+}
+function saveChats() {
+  localStorage.setItem("janus_chats", JSON.stringify(chats));
+}
+function getCurrentChatId() {
+  return localStorage.getItem("janus_current");
+}
+function setCurrentChatId(id) {
+  localStorage.setItem("janus_current", id);
+}
+
+let chats = loadChats();
+let currentId = getCurrentChatId();
+
+// ---------------------------------------
+// SIDEBAR COLLAPSE
+// ---------------------------------------
+sidebarToggle.addEventListener("click", () => {
+  layout.classList.toggle("sidebar-collapsed");
+});
+
+// ---------------------------------------
+// MODE TOGGLE
+// ---------------------------------------
+if (modeToggle) {
+  const btns = Array.from(modeToggle.querySelectorAll("button"));
+  function setMode(v) {
+    modeSel.value = v;
+    btns.forEach(b => b.classList.toggle("active", b.dataset.mode === v));
+  }
+  btns.forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  setMode("study");
+}
+
+// ---------------------------------------
+// SCOPE TOGGLE
+// ---------------------------------------
+let scope = "active";
+Array.from(scopeSeg.querySelectorAll("button")).forEach(btn => {
+  btn.addEventListener("click", () => {
+    Array.from(scopeSeg.querySelectorAll("button")).forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    scope = btn.dataset.scope;
+  });
+});
+scopeSeg.querySelector('button[data-scope="active"]').classList.add("active");
+/******************************
+ *   CHAT LIST + RENDERING
+ ******************************/
+
+function makeNewChat() {
+  const id = "c_" + Date.now();
+  chats.unshift({ id, title: "New chat", messages: [] });
+  setCurrentChatId(id);
+  currentId = id;
+  saveChats();
+  renderChatList();
+  renderChat(id);
+  return id;
+}
+
+function deleteChat(id) {
+  const idx = chats.findIndex(c => c.id === id);
+  if (idx !== -1) chats.splice(idx,1);
+  saveChats();
+
+  if (chats.length === 0) {
+    makeNewChat();
+  } else {
+    currentId = chats[0].id;
+    setCurrentChatId(currentId);
+    renderChatList();
+    renderChat(currentId);
+  }
+}
+
+function findChat(id) {
+  return chats.find(c => c.id === id);
+}
+
+function renderChatList() {
+  chatListEl.innerHTML = "";
+  chats.forEach(c => {
+    const row = document.createElement("div");
+    row.className =
+      "chat-row flex items-center gap-2 px-2 py-2 rounded-xl hover:bg-slate-900/80 " +
+      (c.id === currentId ? "bg-slate-900/80" : "");
+
+    const btn = document.createElement("button");
+    btn.className = "flex-1 text-left truncate";
+    btn.textContent = c.title || "Untitled chat";
+    btn.onclick = () => {
+      currentId = c.id;
+      setCurrentChatId(c.id);
+      renderChatList();
+      renderChat(c.id);
+    };
+
+    const del = document.createElement("button");
+    del.className = "trash text-slate-500 hover:text-red-500 text-sm px-2";
+    del.textContent = "🗑️";
+    del.onclick = (e) => { e.stopPropagation(); deleteChat(c.id); };
+
+    row.appendChild(btn);
+    row.appendChild(del);
+    chatListEl.appendChild(row);
+  });
+}
+
+function renderChat(id) {
+  const chat = findChat(id);
+  chatStream.innerHTML = "";
+
+  if (!chat || chat.messages.length === 0) {
+    renderEmptyState();
+    return;
+  }
+
+  chat.messages.forEach(m => appendMessage(m.role, m.html, false));
+  scrollToBottom();
+}
+
+function renderEmptyState() {
+  const div = document.createElement("div");
+  div.className = "h-full flex items-center justify-center";
+  div.innerHTML = `
+    <div class="max-w-md mx-auto text-center space-y-3">
+      <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-slate-900/80 border border-slate-500 empty-pulse">
+        <svg viewBox="0 0 64 64" class="w-8 h-8">
+          <defs>
+            <linearGradient id="janusGradientCenter" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#003F66"/>
+              <stop offset="100%" stop-color="#002A45"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#janusGradientCenter)"
+                d="M30 4h4v30l11-11h7L34 43v17h-4V43L12 23h7l11 11z"/>
+        </svg>
+      </div>
+      <h2 class="text-lg md:text-xl font-semibold text-slate-50">How can I help you today?</h2>
+      <p class="text-sm text-slate-400">Upload notes or ask a question to begin.</p>
+    </div>
+  `;
+  chatStream.appendChild(div);
+}
+
+function appendMessage(role, html, save=true) {
+  const wrap = document.createElement("div");
+  wrap.className = "msg-animate flex w-full";
+
+  const bubble = document.createElement("div");
+  bubble.className = "message px-4 py-3 rounded-2xl shadow-lg border border-transparent";
+
+  if (role === "user") {
+    wrap.classList.add("justify-end");
+    bubble.classList.add("msg-user");
+  } else {
+    wrap.classList.add("justify-start");
+    bubble.classList.add("msg-assistant","answer");
+  }
+
+  bubble.innerHTML = html;
+  wrap.appendChild(bubble);
+  chatStream.appendChild(wrap);
+
+  if (save) {
+    const chat = findChat(currentId);
+    chat.messages.push({ role, html });
+
+    // rename chat after first user message
+    if (chat.title === "New chat") {
+      const plain = html.replace(/<[^>]+>/g,"");
+      chat.title = plain.slice(0,28) + (plain.length>28?"…":"");
+    }
+    saveChats();
+    renderChatList();
+  }
+
+  scrollToBottom();
+}
+
+function scrollToBottom() {
+  chatStream.parentElement.scrollTop = chatStream.parentElement.scrollHeight;
+}
+
+
+/******************************
+ *   FILE UPLOADS
+ ******************************/
+
+function humanSize(bytes) {
+  if (!bytes) return "-";
+  const units = ["B","KB","MB","GB"];
+  let i=0;
+  while (bytes >= 1024 && i < units.length-1) { bytes/=1024; i++; }
+  return bytes.toFixed(1)+" "+units[i];
+}
+
+uploadBtn.onclick = () => fileInput.click();
+
+fileInput.onchange = async () => {
+  const files = Array.from(fileInput.files || []);
+  if (!files.length) return;
+
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.textContent = f.name + " ";
+    const badge = document.createElement("span");
+    badge.className = "badge badge-yellow";
+    badge.textContent = "ingesting";
+    row.appendChild(badge);
+    uploadList.prepend(row);
+
+    const fd = new FormData();
+    fd.append("file", f);
+
+    try {
+      const res = await fetch("/api/upload", { method:"POST", body:fd });
+      const data = await res.json();
+      if (res.ok && (data.status==="ok" || data.status==="ingested")) {
+        badge.className = "badge badge-green";
+        badge.textContent = "ingested";
+      } else {
+        badge.className = "badge badge-red";
+        badge.textContent = "failed";
+      }
+    } catch {
+      badge.className = "badge badge-red";
+      badge.textContent = "failed";
+    }
+  }
+
+  fileInput.value = "";
+  loadUploads();
+  loadVectorstores();
+};
+
+async function loadUploads() {
+  uploadsPanel.innerHTML = `<div class="text-slate-500 text-xs">Loading…</div>`;
+  try {
+    const res = await fetch("/api/uploads");
+    const data = await res.json();
+    const files = (data.files || []).reverse();
+    uploadsPanel.innerHTML = "";
+
+    if (!files.length) {
+      uploadsPanel.innerHTML = `<div class="text-slate-500 text-xs">No files yet.</div>`;
+      return;
+    }
+
+    files.forEach(f => {
+      const row = document.createElement("div");
+      row.className = "flex items-center justify-between border border-slate-700 rounded-lg px-2 py-1 bg-slate-950/70";
+      row.innerHTML = `
+        <div class="truncate">
+          <a class="text-slate-100 hover:underline" href="${f.url}" target="_blank">${f.filename}</a>
+          <span class="text-slate-500 text-xs"> · ${humanSize(f.size)}</span>
+        </div>
+        <span class="badge badge-green">ok</span>
+      `;
+      uploadsPanel.appendChild(row);
+    });
+  } catch {
+    uploadsPanel.innerHTML = `<div class="text-red-400 text-xs">Failed to load uploads.</div>`;
+  }
+}
+
+refreshBtn.onclick = loadUploads;
+
+
+/******************************
+ *  ACTIVE DOCUMENT PICKER
+ ******************************/
+chooseActive.onclick = () => modal.classList.remove("hidden");
+activeClose.onclick = () => modal.classList.add("hidden");
+modal.onclick = (e) => { if (e.target === modal) modal.classList.add("hidden"); };
+
+async function loadVectorstores() {
+  activeBadge.textContent = "Loading…";
+  activeBadge.className = "badge badge-yellow";
+  activeDocEl.textContent = "";
+
+  try {
+    const res = await fetch("/api/vectorstores");
+    const data = await res.json();
+    const docs = data.docs || [];
+    const activeId = data.active_doc_id;
+
+    // Active doc display
+    if (!activeId) {
+      activeBadge.textContent = "none";
+      activeBadge.className = "badge badge-red";
+      activeDocEl.textContent = "No active document selected.";
+    } else {
+      const active = docs.find(d => d.doc_id === activeId);
+      if (active) {
+        activeBadge.textContent = "active";
+        activeBadge.className = "badge badge-green";
+        activeDocEl.innerHTML =
+          `<strong>${active.filename}</strong><br><span class="text-slate-500">doc_id:</span> ${active.doc_id}`;
+      } else {
+        activeBadge.textContent = "pick";
+        activeBadge.className = "badge badge-yellow";
+      }
+    }
+
+    // List in modal
+    activeList.innerHTML = "";
+    if (!docs.length) {
+      activeList.innerHTML = `<div class="text-slate-400 text-sm">No documents indexed.</div>`;
+      return;
+    }
+
+    docs.forEach(d => {
+      const row = document.createElement("div");
+      row.className = "border border-slate-700 rounded-xl p-2 flex items-center justify-between bg-slate-950/80";
+      row.innerHTML = `
+        <div>
+          <div class="text-slate-50 text-sm truncate">${d.filename}</div>
+          <div class="text-xs text-slate-500">${d.doc_id}</div>
+        </div>
+        <button class="px-3 py-1 border border-slate-400 rounded-lg text-xs text-slate-100" data-doc="${d.doc_id}">
+          Set active
+        </button>
+      `;
+      row.querySelector("button").onclick = () => setActiveDoc(d.doc_id);
+      activeList.appendChild(row);
+    });
+  } catch {
+    activeBadge.textContent = "error";
+    activeBadge.className = "badge badge-red";
+  }
+}
+
+async function setActiveDoc(docId) {
+  try {
+    const res = await fetch("/api/active_index", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ doc_id: docId })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      modal.classList.add("hidden");
+      loadVectorstores();
+    } else {
+      alert("Failed to set active doc");
+    }
+  } catch {
+    alert("Error setting doc");
+  }
+}
+
+activeRefresh.onclick = loadVectorstores;
+/******************************
+ *    NORMALIZE MODEL RESULTS
+ ******************************/
+function normalize(raw, mode) {
+  if (!raw || typeof raw !== "object") {
+    return { title:"Answer", answer:String(raw||""), key_points:[], citations:[], follow_up:[] };
+  }
+
+  const basic = {
+    title: raw.title || "Answer",
+    answer: raw.answer || "",
+    key_points: raw.key_points || [],
+    citations: raw.citations || [],
+    study_tip: raw.study_tip || "",
+    follow_up: raw.follow_up || [],
+  };
+
+  // If research mode & extended schema exists
+  if (mode==="research" && raw.paper_title) {
+    return {
+      title: raw.paper_title,
+      answer: raw.section_introduction || "",
+      key_points: raw.key_points || [],
+      citations: raw.citations || [],
+      follow_up: raw.follow_up || [],
+      analysis: raw.section_analysis_content || "",
+      implications: raw.section_implications || "",
+    };
+  }
+
+  return basic;
+}
+
+function renderStructured(obj, mode) {
+  let html = `<h2>${escapeHtml(obj.title)}</h2>`;
+
+  html += `<p>${escapeHtml(obj.answer).replace(/\n/g,"<br>")}</p>`;
+
+  if (obj.analysis) {
+    html += `<h3>Analysis</h3><p>${escapeHtml(obj.analysis)}</p>`;
+  }
+  if (obj.implications) {
+    html += `<h3>Implications</h3><p>${escapeHtml(obj.implications)}</p>`;
+  }
+
+  if (obj.key_points?.length) {
+    html += "<h3>Key Points</h3><ul>";
+    obj.key_points.forEach(k => html += `<li>${escapeHtml(k)}</li>`);
+    html += "</ul>";
+  }
+
+  if (obj.citations?.length) {
+    html += "<h3>Citations</h3><ul>";
+    obj.citations.forEach(c =>
+      html += `<li><a href="${c.url||"#"}" target="_blank">${escapeHtml(c.title||"Source")}</a></li>`
+    );
+    html += "</ul>";
+  }
+
+  if (obj.follow_up?.length) {
+    html += "<h3>Try next</h3><ul>";
+    obj.follow_up.forEach(f => html += `<li>${escapeHtml(f)}</li>`);
+    html += "</ul>";
+  }
+
+  return html;
+}
+
+function escapeHtml(s) {
+  return (s||"").replace(/[&<>"']/g, c => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#039;"
+  }[c]));
+}
+
+
+/******************************
+ *     SEND MESSAGE → BACKEND
+ ******************************/
+sendBtn.onclick = sendMessage;
+userInput.onkeypress = e => { if (e.key==="Enter") sendMessage(); };
+
+async function sendMessage() {
+  const q = userInput.value.trim();
+  if (!q) return;
+
+  // QUOTA CHECK
+  if (remainingQuota() <= 0) {
+    alert("You’ve used your 20 Janus AI messages for today. It resets tomorrow.");
+    return;
+  }
+
+  appendMessage("user", escapeHtml(q));
+  userInput.value = "";
+
+  appendMessage("assistant", "⏳ Thinking…");
+
+  const chat = findChat(currentId);
+  const history = chat.messages.slice(-10).map(m => ({
+    role: m.role,
+    content: m.html.replace(/<[^>]+>/g,"")
+  }));
+
+  try {
+    const res = await fetch("/ask", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        query: q,
+        mode: modeSel.value,
+        scope,
+        chat_id: currentId,
+        history
+      })
+    });
+
+    const data = await res.json();
+    if (data.error) {
+      replaceLastAssistant("⚠️ " + escapeHtml(data.error));
+      return;
+    }
+
+    const normalized = normalize(data, modeSel.value);
+    const html = renderStructured(normalized, modeSel.value);
+    replaceLastAssistant(html);
+
+    spendQuota(); // -1 message
+
+  } catch (err) {
+    replaceLastAssistant("⚠️ Network error");
+  }
+}
+
+function replaceLastAssistant(html) {
+  const chat = findChat(currentId);
+  for (let i = chat.messages.length-1; i>=0; i--) {
+    if (chat.messages[i].role === "assistant") {
+      chat.messages[i].html = html;
+      break;
+    }
+  }
+  saveChats();
+  renderChat(currentId);
+}
+
+
+/******************************
+ *      INITIALIZE APP
+ ******************************/
+(function init(){
+  loadQuota();
+  updateQuotaUI();
+
+  if (!currentId) {
+    currentId = makeNewChat();
+  }
+
+  renderChatList();
+  renderChat(currentId);
+  loadUploads();
+  loadVectorstores();
+})();
+
+  </script>
+</body>
+</html>

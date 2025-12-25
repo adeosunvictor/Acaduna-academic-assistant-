@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>UniSync RAG Assistant</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .answer h3 { font-size: 1.125rem; font-weight: 700; margin: .25rem 0 .5rem; }
+    .answer h4 { font-size: 1rem; font-weight: 700; margin: .5rem 0 .25rem; }
+    .answer p { margin: .25rem 0; line-height: 1.55; }
+    .answer ul { list-style: disc; padding-left: 1.25rem; margin: .25rem 0; }
+    .answer a { color: #4f46e5; text-decoration: underline; word-break: break-all; }
+    .message { max-width: 62rem; }
+    .badge { font-size: .72rem; padding: .2rem .45rem; border-radius: 9999px; }
+    .badge-yellow { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b33; }
+    .badge-green  { background: #dcfce7; color: #14532d; border: 1px solid #10b98133; }
+    .badge-red    { background: #fee2e2; color: #991b1b; border: 1px solid #ef444433; }
+    .chat-row { position: relative; }
+    .chat-row .trash { opacity: 0; transition: opacity .15s ease; }
+    .chat-row:hover .trash { opacity: 1; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 8px; }
+    ::-webkit-scrollbar-thumb:hover { background: #d1d5db; }
+    .seg button.active { background: #4f46e5; color: white; }
+  </style>
+</head>
+<body class="bg-gray-100 h-screen">
+  <div class="flex h-full">
+    <!-- Sidebar -->
+    <aside class="w-80 bg-white border-r flex flex-col">
+      <div class="p-4 border-b">
+        <h1 class="text-lg font-semibold">UniSync RAG</h1>
+        <p class="text-xs text-gray-500">Academic helper • RAG + LLM + Research</p>
+      </div>
+
+      <div class="p-3 space-y-3 border-b">
+        <div class="flex gap-2">
+          <button id="new-chat" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded">
+            + New Chat
+          </button>
+          <button id="delete-current" class="px-3 bg-white border rounded text-gray-700 hover:bg-gray-50" title="Delete current chat">
+            🗑️
+          </button>
+        </div>
+
+        <button id="upload-btn" type="button" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-900 py-2 rounded border">
+          Upload PDFs / Images / TXT
+        </button>
+        <input id="file-input" type="file" accept=".pdf,.txt,.png,.jpg,.jpeg" class="hidden" multiple title="Select files to upload" placeholder="Choose files" />
+        <div id="upload-list" class="text-xs text-gray-700 space-y-1"></div>
+      </div>
+
+      <!-- Per-user uploads -->
+      <div class="px-3 pt-3 border-b">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700">My Files</h3>
+          <button id="refresh-uploads" type="button" class="text-xs px-2 py-1 border rounded hover:bg-gray-50">Refresh</button>
+        </div>
+        <div id="uploads-panel" class="mt-2 space-y-2 text-sm"></div>
+      </div>
+
+      <!-- Per-user vectorstores -->
+      <div class="px-3 py-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-gray-700">Active Document</h3>
+          <div class="flex items-center gap-2">
+            <span id="active-badge" class="badge badge-yellow">Loading…</span>
+            <button id="choose-active" class="text-xs px-2 py-1 border rounded hover:bg-gray-50">Choose</button>
+          </div>
+        </div>
+        <div id="active-doc" class="mt-2 text-xs text-gray-600 break-all"></div>
+        <div class="mt-3">
+          <label class="text-sm font-semibold text-gray-700">Scope</label>
+          <div id="scope-seg" class="mt-1 seg inline-flex rounded border overflow-hidden">
+            <button data-scope="active" class="px-3 py-1 text-sm">Active doc</button>
+            <button data-scope="all" class="px-3 py-1 text-sm">All my docs</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-3 pb-3 border-b">
+        <div class="text-xs text-gray-700">Daily quota: <span id="quota-remaining">—</span></div>
+      </div>
+
+      <div class="p-3 text-xs uppercase tracking-wide text-gray-500">Chats</div>
+      <nav id="chat-list" class="flex-1 overflow-y-auto p-2 space-y-1"></nav>
+    </aside>
+
+    <!-- Main area -->
+    <main class="flex-1 flex flex-col">
+      <!-- Top bar -->
+      <header class="bg-white border-b p-3">
+        <div class="max-w-6xl mx-auto flex items-center gap-3">
+          <label for="mode" class="font-medium">Mode</label>
+          <select id="mode" class="p-2 border rounded">
+            <option value="study" selected>Study (Notes → LLM)</option>
+            <option value="research">Research (Notes + Web → LLM)</option>
+          </select>
+          <span class="text-sm text-gray-500">Tip: Use Study after uploading notes; Research for deep dives.</span>
+        </div>
+      </header>
+
+      <!-- Chat window -->
+      <section id="chat-window" class="flex-1 overflow-y-auto p-4">
+        <div id="chat-stream" class="max-w-6xl mx-auto space-y-4"></div>
+      </section>
+
+      <!-- Input -->
+      <footer class="bg-white border-t">
+        <div class="max-w-6xl mx-auto p-3">
+          <div id="attach-preview" class="flex flex-wrap gap-2 mb-2"></div>
+          <div class="flex gap-2">
+            <button id="attach-image" title="Attach images" class="px-3 border rounded hover:bg-gray-50">📎</button>
+            <input id="attach-input" type="file" class="hidden" accept="image/*" multiple title="Attach image files" placeholder="Select images to attach" />
+            <input id="user-input" type="text"
+                   placeholder="Ask anything… e.g., “Explain gradient descent from my notes”"
+                   class="flex-1 p-3 border rounded-xl focus:outline-none focus:ring focus:ring-indigo-300"/>
+            <button id="send-btn" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl shadow">
+              Send
+            </button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Active Doc Modal -->
+  <div id="active-modal" class="fixed inset-0 bg-black/40 hidden items-center justify-center z-50">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-xl p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-lg font-semibold">Choose Active Document</h3>
+        <button id="active-close" class="px-2 py-1 border rounded hover:bg-gray-50">✕</button>
+      </div>
+      <div id="active-list" class="max-h-80 overflow-y-auto space-y-2"></div>
+      <div class="text-right mt-3">
+        <button id="active-refresh" class="px-3 py-2 border rounded hover:bg-gray-50">Refresh</button>
+      </div>
+    </div>
+  </div>
+
+    <script>
+    // ---------- Elements
+    const chatListEl    = document.getElementById("chat-list");
+    const newChatBtn    = document.getElementById("new-chat");
+    const delCurrentBtn = document.getElementById("delete-current");
+    const modeSel       = document.getElementById("mode");
+    const userInput     = document.getElementById("user-input");
+    const sendBtn       = document.getElementById("send-btn");
+    const chatStream    = document.getElementById("chat-stream");
+
+    const uploadBtn     = document.getElementById("upload-btn");
+    const fileInput     = document.getElementById("file-input");
+    const uploadList    = document.getElementById("upload-list");
+    const refreshBtn    = document.getElementById("refresh-uploads");
+    const uploadsPanel  = document.getElementById("uploads-panel");
+
+    const attachBtn     = document.getElementById("attach-image");
+    const attachInput   = document.getElementById("attach-input");
+    const attachPreview = document.getElementById("attach-preview");
+
+    const activeBadge   = document.getElementById("active-badge");
+    const activeDocEl   = document.getElementById("active-doc");
+    const chooseActive  = document.getElementById("choose-active");
+    const scopeSeg      = document.getElementById("scope-seg");
+    const quotaSpan     = document.getElementById("quota-remaining");
+
+    // Modal
+    const modal         = document.getElementById("active-modal");
+    const activeList    = document.getElementById("active-list");
+    const activeClose   = document.getElementById("active-close");
+    const activeRefresh = document.getElementById("active-refresh");
+
+    // ---------- Local storage helpers
+    function loadChats() { return JSON.parse(localStorage.getItem("unisync_chats") || "[]"); }
+    function saveChats() { localStorage.setItem("unisync_chats", JSON.stringify(chats)); }
+    function getCurrentChatId() { return localStorage.getItem("unisync_current"); }
+    function setCurrentChatId(id) { localStorage.setItem("unisync_current", id); }
+
+    // ---------- State
+    let chats = loadChats();
+    let currentId = getCurrentChatId();
+    if (!currentId || !chats.find(c => c.id === currentId)) {
+      currentId = makeNewChat();
+    } else {
+      renderChatList();
+      renderChat(currentId);
+    }
+
+    // Pending images (before send)
+    let pendingImages = [];
+    // Scope state
+    let scope = "active"; // or "all"
+
+    // Init scope buttons
+    Array.from(scopeSeg.querySelectorAll("button")).forEach(btn => {
+      btn.addEventListener("click", () => {
+        Array.from(scopeSeg.querySelectorAll("button")).forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        scope = btn.dataset.scope;
+      });
+    });
+    // Default: active
+    scopeSeg.querySelector('button[data-scope="active"]').classList.add("active");
+
+    // ---------- Chat ops
+    function makeNewChat() {
+      const id = "c_" + Date.now();
+      chats.unshift({ id, title: "New chat", messages: [] });
+      setCurrentChatId(id);
+      currentId = id;
+      saveChats();
+      renderChatList();
+      renderChat(id);
+      return id;
+    }
+
+    function deleteChat(id) {
+      const idx = chats.findIndex(c => c.id === id);
+      if (idx === -1) return;
+      chats.splice(idx, 1);
+      saveChats();
+      if (chats.length === 0) { makeNewChat(); return; }
+      const next = chats[0].id;
+      setCurrentChatId(next); currentId = next;
+      renderChatList(); renderChat(next);
+    }
+
+    function findChat(id) { return chats.find(c => c.id === id); }
+
+    function renderChatList() {
+      chatListEl.innerHTML = "";
+      chats.forEach(c => {
+        const row = document.createElement("div");
+        row.className =
+          "chat-row group flex items-center gap-2 px-2 py-2 rounded hover:bg-gray-100 " +
+          (c.id === currentId ? "bg-gray-100" : "");
+        const btn = document.createElement("button");
+        btn.className = "flex-1 text-left truncate";
+        btn.title = c.title || "Untitled chat";
+        btn.textContent = c.title || "Untitled chat";
+        btn.onclick = () => {
+          currentId = c.id;
+          setCurrentChatId(c.id);
+          renderChat(c.id);
+          renderChatList();
+        };
+        const del = document.createElement("button");
+        del.className = "trash text-gray-500 hover:text-red-600 text-sm px-2";
+        del.innerText = "🗑️";
+        del.title = "Delete chat";
+        del.onclick = (e) => {
+          e.stopPropagation();
+          if (confirm("Delete this chat?")) deleteChat(c.id);
+        };
+        row.appendChild(btn); row.appendChild(del);
+        chatListEl.appendChild(row);
+      });
+    }
+
+    function renderChat(id) {
+      const chat = findChat(id);
+      chatStream.innerHTML = "";
+      for (const m of (chat?.messages || [])) appendMessage(m.role, m.html, false);
+      chatStream.parentElement.scrollTop = chatStream.parentElement.scrollHeight;
+    }
+
+    function appendMessage(role, html, save = true) {
+      const wrap = document.createElement("div");
+      wrap.className = "flex w-full";
+      const bubble = document.createElement("div");
+      bubble.className = "message px-4 py-3 rounded-2xl shadow";
+      if (role === "user") {
+        wrap.classList.add("justify-end");
+        bubble.classList.add("bg-indigo-600", "text-white", "ml-auto");
+      } else {
+        wrap.classList.add("justify-start");
+        bubble.classList.add("bg-gray-100", "text-gray-900", "mr-auto", "answer");
+      }
+      bubble.innerHTML = html;
+      wrap.appendChild(bubble);
+      chatStream.appendChild(wrap);
+      chatStream.parentElement.scrollTop = chatStream.parentElement.scrollHeight;
+
+      if (!save) return;
+      const chat = findChat(currentId);
+      chat.messages.push({ role, html });
+
+      if (!chat.title || chat.title === "New chat") {
+        const firstUser = chat.messages.find(m => m.role === "user");
+        if (firstUser) {
+          chat.title =
+            (firstUser.html.replace(/<[^>]+>/g, "").slice(0, 28) || "Untitled") + "…";
+        }
+      }
+      saveChats(); renderChatList();
+    }
+
+    function appendThinking() { appendMessage("assistant", "⏳ Thinking…"); }
+
+    function replaceLastAssistant(html) {
+      const chat = findChat(currentId);
+      for (let i = chat.messages.length - 1; i >= 0; i--) {
+        if (chat.messages[i].role === "assistant") {
+          chat.messages[i].html = html;
+          break;
+        }
+      }
+      saveChats(); renderChat(currentId);
+    }
+
+    // ---------- Uploads (per-user)
+    function humanSize(bytes) {
+      if (!Number.isFinite(bytes)) return "-";
+      const units = ["B","KB","MB","GB","TB"]; let i = 0, n = bytes;
+      while (n >= 1024 && i < units.length - 1) { n/=1024; i++; }
+      return `${n.toFixed(1)} ${units[i]}`;
+    }
+
+    async function loadUploads() {
+      uploadsPanel.innerHTML = `<div class="text-gray-500 text-xs">Loading…</div>`;
+      try {
+        const res = await fetch("/api/uploads");
+        const data = await res.json();
+        const files = (data.files || []).reverse();
+        if (!files.length) {
+          uploadsPanel.innerHTML =
+            `<div class="text-gray-400 text-xs">No files yet.</div>`;
+          return;
+        }
+        uploadsPanel.innerHTML = "";
+        for (const f of files) {
+          const row = document.createElement("div");
+          row.className =
+            "flex items-center justify-between border rounded px-2 py-1";
+          row.innerHTML = `
+            <div class="truncate">
+              <a class="text-indigo-600 hover:underline" href="${f.url}" target="_blank" rel="noopener">${f.filename}</a>
+              <span class="text-gray-400 text-xs">· ${humanSize(f.size)}</span>
+            </div>
+            <span class="badge badge-green">available</span>
+          `;
+          uploadsPanel.appendChild(row);
+        }
+      } catch (e) {
+        uploadsPanel.innerHTML =
+          `<div class="text-red-600 text-xs">Failed to load uploads.</div>`;
+      }
+    }
+
+    uploadBtn.addEventListener("click", (e) => { e.preventDefault(); fileInput.click(); });
+
+    fileInput.addEventListener("change", async () => {
+      const files = Array.from(fileInput.files || []); if (!files.length) return;
+      for (const f of files) {
+        const row = document.createElement("div");
+        row.textContent = f.name + " ";
+        const badge = document.createElement("span");
+        badge.className = "badge badge-yellow";
+        badge.textContent = "ingesting";
+        row.appendChild(badge);
+        uploadList.prepend(row);
+
+        const fd = new FormData(); fd.append("file", f);
+        try {
+          const res  = await fetch("/api/upload", { method: "POST", body: fd });
+          let data = {}; try { data = await res.json(); } catch {}
+          if (res.ok && (data.status === "ok" || data.status === "ingested")) {
+            badge.className = "badge badge-green"; badge.textContent = "ingested";
+          } else {
+            badge.className = "badge badge-red"; badge.textContent = "failed";
+            if (data && data.error) badge.title = data.error;
+          }
+        } catch (e) {
+          badge.className = "badge badge-red"; badge.textContent = "failed";
+          badge.title = String(e);
+        }
+      }
+      fileInput.value = "";
+      await loadUploads();
+      await loadVectorstores(); // refresh active list after new ingestion
+    });
+
+    // ---------- Image attachments
+    attachBtn.addEventListener("click", (e) => { e.preventDefault(); attachInput.click(); });
+
+    attachInput.addEventListener("change", () => {
+      const files = Array.from(attachInput.files || []); if (!files.length) return;
+      for (const f of files) {
+        if (!f.type.startsWith("image/")) continue;
+        const id = "img_" + Math.random().toString(36).slice(2);
+        const fig = document.createElement("div");
+        fig.className = "relative w-16 h-16 border rounded overflow-hidden";
+        fig.dataset.id = id;
+        const img = document.createElement("img");
+        img.className = "w-full h-full object-cover";
+        img.src = URL.createObjectURL(f);
+        const x = document.createElement("button");
+        x.className =
+          "absolute -top-2 -right-2 bg-white border rounded-full w-6 h-6 text-xs";
+        x.textContent = "✕"; x.title = "Remove";
+        x.onclick = () => {
+          fig.remove();
+          pendingImages = pendingImages.filter(p => p.id !== id);
+        };
+        fig.appendChild(img); fig.appendChild(x); attachPreview.appendChild(fig);
+        pendingImages.push({ id, file: f, url: null, status: "pending" });
+      }
+      attachInput.value = "";
+    });
+
+    // ---------- Quota & Vectorstores
+    async function loadQuota() {
+      try {
+        const res = await fetch("/api/quota");
+        const data = await res.json();
+        const rem = data?.quota?.remaining_global;
+        quotaSpan.textContent = (rem ?? "—") + " left today";
+      } catch { quotaSpan.textContent = "—"; }
+    }
+
+    async function loadVectorstores() {
+      activeBadge.textContent = "Loading…";
+      activeBadge.className = "badge badge-yellow";
+      activeDocEl.textContent = "";
+
+      try {
+        const res = await fetch("/api/vectorstores");
+        const data = await res.json();
+        const activeId = data.active_doc_id;
+        const docs = data.docs || [];
+
+        // Fill Active display
+        if (activeId) {
+          const active = docs.find(d => d.doc_id === activeId);
+          if (active) {
+            activeBadge.textContent = "active";
+            activeBadge.className = "badge badge-green";
+            activeDocEl.innerHTML =
+              `<div class="truncate"><strong>${escapeHtml(active.filename)}</strong><br/><span class="text-gray-500">doc_id:</span> ${escapeHtml(active.doc_id)}<br/><span class="text-gray-500">index:</span> ${escapeHtml(active.index_path || "")}</div>`;
+          } else {
+            activeBadge.textContent = "pick one";
+            activeBadge.className = "badge badge-yellow";
+            activeDocEl.textContent = "No active doc selected.";
+          }
+        } else {
+          if (docs.length) {
+            activeBadge.textContent = "pick one";
+            activeBadge.className = "badge badge-yellow";
+            activeDocEl.textContent = "No active doc selected.";
+          } else {
+            activeBadge.textContent = "none";
+            activeBadge.className = "badge badge-red";
+            activeDocEl.textContent = "No documents ingested yet.";
+          }
+        }
+
+        // Fill modal list
+        activeList.innerHTML = "";
+        if (!docs.length) {
+          activeList.innerHTML =
+            `<div class="text-sm text-gray-500">No documents. Upload a PDF/TXT first.</div>`;
+        } else {
+          for (const d of docs) {
+            const row = document.createElement("div");
+            row.className =
+              "border rounded p-2 flex items-center justify-between";
+            row.innerHTML = `
+              <div class="text-sm">
+                <div class="font-medium truncate">${escapeHtml(d.filename || d.doc_id)}</div>
+                <div class="text-xs text-gray-500 break-all">doc_id: ${escapeHtml(d.doc_id)}</div>
+              </div>
+              <button class="px-3 py-1 border rounded hover:bg-gray-50" data-doc="${escapeHtml(d.doc_id)}">Set Active</button>
+            `;
+            row.querySelector("button").onclick = async (e) => {
+              const docId = e.currentTarget.getAttribute("data-doc");
+              await setActiveDoc(docId);
+            };
+            activeList.appendChild(row);
+          }
+        }
+      } catch (e) {
+        activeBadge.textContent = "error";
+        activeBadge.className = "badge badge-red";
+        activeDocEl.textContent = "Failed to load vectorstores.";
+      }
+    }
+
+    async function setActiveDoc(docId) {
+      try {
+        const res = await fetch("/api/active_index", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doc_id: docId })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          modal.classList.add("hidden");
+          await loadVectorstores();
+        } else {
+          alert("Could not set active doc: " + (data.error || "unknown error"));
+        }
+      } catch (e) {
+        alert("Error setting active doc.");
+      }
+    }
+
+    chooseActive.addEventListener("click", () => { modal.classList.remove("hidden"); });
+    activeClose.addEventListener("click", () => { modal.classList.add("hidden"); });
+    activeRefresh.addEventListener("click", loadVectorstores);
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.add("hidden"); });
+
+    // ---------- Normalize LLM JSON into a consistent flat shape ----------
+    function normalizeModelResponse(raw, mode) {
+      // If not an object, just wrap
+      if (!raw || typeof raw !== "object") {
+        return {
+          title: "Answer",
+          answer: String(raw || ""),
+          key_points: [],
+          citations: [],
+          study_tip: "",
+          follow_up: [],
+        };
+      }
+
+      // Detect new advanced schema by the presence of paper_title (or intro)
+      const isAdvanced =
+        typeof raw.paper_title === "string" ||
+        typeof raw.section_introduction === "string" ||
+        typeof raw.section_analysis_content === "string";
+
+      // ---------------- BASIC / STUDY MODE ----------------
+      if (!isAdvanced || mode !== "research") {
+        return {
+          title: raw.title || "Answer",
+          answer: raw.answer || "",
+          key_points: Array.isArray(raw.key_points) ? raw.key_points : [],
+          citations: Array.isArray(raw.citations) ? raw.citations : [],
+          study_tip: raw.study_tip || "",
+          follow_up: Array.isArray(raw.follow_up) ? raw.follow_up : [],
+          chunks_used: raw.chunks_used ?? 0,
+        };
+      }
+
+      // ---------------- ADVANCED / RESEARCH (NEW SCHEMA) ----------------
+      const title = raw.paper_title || "Research Answer";
+
+      // Build a long plain-text answer (for export / fallback)
+      const sections = [];
+      function add(label, value) {
+        if (!value || typeof value !== "string" || !value.trim()) return;
+        sections.push(`${label}:\n${value.trim()}`);
+      }
+
+      add("Introduction", raw.section_introduction);
+      add("Literature Review", [
+        raw.section_lit_review_entry_1_summary,
+        raw.section_lit_review_entry_2_summary,
+        raw.section_lit_review_entry_3_summary,
+        raw.section_lit_review_entry_4_summary,
+      ].filter(Boolean).join("\n\n"));
+      add("Analysis", raw.section_analysis_content);
+      add("Implications", raw.section_implications);
+      add("Summary", [
+        raw.section_summary_key_points_1,
+        raw.section_summary_key_points_2,
+        raw.section_summary_key_points_3,
+        raw.section_summary_key_points_4,
+        raw.section_summary_key_points_5,
+      ].filter(Boolean).join("\n"));
+
+      const answer = sections.join("\n\n");
+
+      // Key points array (for UI)
+      const key_points = [
+        raw.section_summary_key_points_1,
+        raw.section_summary_key_points_2,
+        raw.section_summary_key_points_3,
+        raw.section_summary_key_points_4,
+        raw.section_summary_key_points_5,
+      ].filter((x) => x && typeof x === "string" && x.trim());
+
+      // Follow-up list
+      const follow_up = [
+        raw.follow_up_question_1,
+        raw.follow_up_question_2,
+      ].filter((x) => x && typeof x === "string" && x.trim());
+  // Citations: trust backend web citations list only (from rag.py _make_evidence)
+  const citations = Array.isArray(raw.citations)
+    ? raw.citations.map((c) => ({
+        id: c.id ?? 0,
+        title: c.title || "Source",
+        url: c.url || "",
+        source: c.source || "",
+      }))
+    : [];
+
+
+      return {
+        ...raw,
+        title,
+        answer,
+        key_points,
+        citations,
+        study_tip: "",
+        follow_up,
+        chunks_used: raw.chunks_used ?? 0,
+      };
+    }
+
+    // ---------- Render structured answer ----------
+    function renderStructured(obj, mode) {
+      if (!obj || typeof obj !== "object") {
+        return "<p>Empty response from model.</p>";
+      }
+
+      const isAdvancedSchema =
+        typeof obj.paper_title === "string" ||
+        typeof obj.section_introduction === "string" ||
+        typeof obj.section_analysis_content === "string";
+
+      const kp  = Array.isArray(obj.key_points) ? obj.key_points : [];
+      const fu  = Array.isArray(obj.follow_up) ? obj.follow_up : [];
+      const tip = escapeHtml(obj.study_tip || "");
+
+      // ---------------- RESEARCH / ADVANCED (NEW JSON) ----------------
+      if (mode === "research" && isAdvancedSchema) {
+        const title = escapeHtml(obj.paper_title || obj.title || "Research Answer");
+        let html = `<h2>${title}</h2>`;
+
+        if (obj.section_introduction) {
+          html += `
+            <h3>Introduction</h3>
+            <p>${escapeHtml(obj.section_introduction).replace(/\n\n/g, "</p><p>")}</p>
+          `;
+        }
+
+        const litEntries = [];
+        for (let i = 1; i <= 4; i++) {
+          const s = obj[`section_lit_review_entry_${i}_summary`];
+          const sid = obj[`section_lit_review_entry_${i}_source_id`];
+          if (!s) continue;
+          litEntries.push({ summary: s, source_id: sid });
+        }
+        if (litEntries.length) {
+          html += `<h3>Literature Review</h3><ul>`;
+          litEntries.forEach((e) => {
+            const label = e.source_id ? `[${escapeHtml(String(e.source_id))}] ` : "";
+            html += `<li>${label}${escapeHtml(e.summary)}</li>`;
+          });
+          html += `</ul>`;
+        }
+
+        if (obj.section_analysis_content) {
+          html += `
+            <h3>Analysis</h3>
+            <p>${escapeHtml(obj.section_analysis_content).replace(/\n\n/g, "</p><p>")}</p>
+          `;
+        }
+
+        if (obj.section_implications) {
+          html += `
+            <h3>Implications & Limitations</h3>
+            <p>${escapeHtml(obj.section_implications).replace(/\n\n/g, "</p><p>")}</p>
+          `;
+        }
+
+        if (kp.length) {
+          html += `<h3>Key Takeaways</h3><ul>`;
+          kp.forEach((p) => {
+            html += `<li>${escapeHtml(p)}</li>`;
+          });
+          html += `</ul>`;
+        }
+
+        const cites = Array.isArray(obj.citations) ? obj.citations : [];
+        if (cites.length) {
+          html += `<h3>Citations</h3><ul>`;
+          cites.forEach((c) => {
+            const t = escapeHtml(c.title || "Source");
+            const u = escapeHtml(c.url || "");
+            if (u) {
+              html += `<li><a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a></li>`;
+            } else {
+              html += `<li>${t}</li>`;
+            }
+          });
+          html += `</ul>`;
+        }
+
+        if (fu.length) {
+          html += `<h3>Try Next</h3><ul>`;
+          fu.forEach((q) => {
+            html += `<li>${escapeHtml(q)}</li>`;
+          });
+          html += `</ul>`;
+        }
+
+        return html;
+      }
+
+      // ---------------- STUDY / BASIC LAYOUT ----------------
+      const title  = escapeHtml(obj.title || "Answer");
+      const answer = escapeHtml(obj.answer || "");
+
+      let html = `<h2>${title}</h2>`;
+      html += `<h3>Answer</h3><p>${answer.replace(/\n\n/g, "</p><p>")}</p>`;
+
+      if (kp.length) {
+        html += `<h3>Key Points</h3><ul>`;
+        kp.forEach((p) => {
+          html += `<li>${escapeHtml(p)}</li>`;
+        });
+        html += `</ul>`;
+      }
+
+      const cites = Array.isArray(obj.citations) ? obj.citations : [];
+      if (cites.length) {
+        html += `<h3>Citations</h3><ul>`;
+        cites.forEach((c) => {
+          const t = escapeHtml(c.title || "Source");
+          const u = escapeHtml(c.url || "");
+          const s = escapeHtml(c.source || "");
+          if (u) {
+            html += `<li><a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>${s ? " — " + s : ""}</li>`;
+          } else {
+            html += `<li>${t}${s ? " — " + s : ""}</li>`;
+          }
+        });
+        html += `</ul>`;
+      }
+
+      if (tip) {
+        html += `<h3>Study Tip</h3><p>${tip}</p>`;
+      }
+
+      if (fu.length) {
+        html += `<h3>Try Next</h3><ul>`;
+        fu.forEach((q) => {
+          html += `<li>${escapeHtml(q)}</li>`;
+        });
+        html += `</ul>`;
+      }
+
+      return html;
+    }
+
+    function escapeHtml(s) {
+      return (s || "").replace(/[&<>"']/g, c => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c]
+      ));
+    }
+
+    // ---------- Send message ----------
+    async function sendMessage() {
+      const q = userInput.value.trim();
+      if (!q && pendingImages.length === 0) return;
+
+      // Upload any pending images first
+      let imageUrls = [];
+      if (pendingImages.length) {
+        for (const obj of pendingImages) {
+          const fd = new FormData();
+          fd.append("file", obj.file);
+          try {
+            const res = await fetch("/api/upload", { method: "POST", body: fd });
+            const data = await res.json();
+            if (res.ok && data.url) {
+              obj.url = data.url; obj.status = "ok"; imageUrls.push(obj.url);
+            } else {
+              obj.status = "failed";
+            }
+          } catch {
+            obj.status = "failed";
+          }
+        }
+      }
+
+      // Render user bubble
+      let userHtml = "";
+      if (q) userHtml += `<p>${escapeHtml(q)}</p>`;
+      if (imageUrls.length) {
+        userHtml += `<div class="mt-2 flex gap-2 flex-wrap">` +
+          imageUrls.map(u => `<img src="${u}" class="w-28 h-28 object-cover rounded border" />`).join("") +
+        `</div>`;
+      }
+      appendMessage("user", userHtml);
+      userInput.value = ""; attachPreview.innerHTML = ""; pendingImages = [];
+      appendThinking();
+
+      // Build short history
+      const chat = findChat(currentId);
+      const history = (chat?.messages || [])
+        .slice(-12)
+        .map(m => ({
+          role: m.role === "user" ? "user" : "assistant",
+          content: m.html.replace(/<[^>]*>/g,"")
+        }));
+
+      // Call backend
+      try {
+        const res = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: q || "[Image(s) only]",
+            mode: modeSel.value,
+            scope,
+            chat_id: currentId,
+            history,
+            images: imageUrls
+          })
+        });
+        const data = await res.json();
+        if (data.error || data.ok === false) {
+          replaceLastAssistant("⚠️ " + escapeHtml(data.message || data.error || "Error"));
+          return;
+        }
+
+        const normalized = normalizeModelResponse(data, modeSel.value);
+        const html = renderStructured(normalized, modeSel.value);
+        replaceLastAssistant(html);
+        loadQuota();
+      } catch (e) {
+        replaceLastAssistant("⚠️ Error: could not get response.");
+      }
+    }
+
+    // ---------- Buttons ----------
+    newChatBtn.addEventListener("click", (e) => { e.preventDefault(); makeNewChat(); });
+    delCurrentBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (!currentId) return;
+      const cur = findChat(currentId); if (!cur) return;
+      if (confirm("Delete this chat?")) deleteChat(currentId);
+    });
+
+    sendBtn.addEventListener("click", sendMessage);
+    userInput.addEventListener("keypress", (e) => { if (e.key === "Enter") sendMessage(); });
+
+    // ---------- Initial loads ----------
+    renderChatList(); renderChat(currentId);
+    loadUploads(); loadVectorstores(); loadQuota();
+  </script>
+
+</body>
+</html>
